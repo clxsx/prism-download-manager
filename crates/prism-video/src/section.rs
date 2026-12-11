@@ -60,7 +60,7 @@ impl Section {
 }
 
 /// `83` → `83`, `83.25` → `83.25` (at most milliseconds, no exponent).
-fn plain_number(secs: f64) -> String {
+pub(crate) fn plain_number(secs: f64) -> String {
     let s = format!("{:.3}", secs.max(0.0));
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }

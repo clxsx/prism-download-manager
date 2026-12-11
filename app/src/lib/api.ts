@@ -75,6 +75,8 @@ export interface CaptureDecision {
   password?: string;
   rememberDir?: boolean;
   conflict?: "rename" | "overwrite";
+  /** "Only a part" of a video stream or file: ffmpeg fetches just this range. */
+  section?: VideoSection;
 }
 
 export interface ItemPatch {

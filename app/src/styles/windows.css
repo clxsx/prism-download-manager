@@ -35,6 +35,7 @@
 .capture .row-save, .torrent .row-save { display: grid; grid-template-columns: minmax(0, 1fr) 170px; gap: 12px; }
 /* Categories hidden (#216): the folder takes the row. */
 .capture .row-save.nocat, .torrent .row-save.nocat { grid-template-columns: minmax(0, 1fr); }
+.capture .row-part { display: grid; grid-template-columns: 140px 140px; gap: 12px; margin-top: 8px; }
 .capture .checks { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .capture .checks__group { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; min-width: 0; }
 .authbox, .conflict { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: rgb(var(--warning-rgb) / 0.08); box-shadow: inset 0 0 0 1px rgb(var(--warning-rgb) / 0.22); font-size: 12.5px; }

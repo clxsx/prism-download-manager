@@ -627,6 +627,38 @@ fn with_suffix(output: &Path, suffix: &str) -> PathBuf {
     output.with_file_name(format!("{stem}{suffix}"))
 }
 
+/// ffmpeg arguments that fetch only `part` of a stream (an HLS/DASH manifest or a direct video
+/// file) at `url` into `out`: input seeking reads just the pieces that hold the part, and the
+/// streams are copied (no re-encoding), so the cut starts at the keyframe at or before `start`.
+/// `headers` (Referer, Cookie, User-Agent, ...) come from the web page: a line break in one
+/// would add a header of its own, so such a header is dropped.
+pub fn stream_cut_args(
+    url: &str,
+    headers: &[(String, String)],
+    part: crate::Section,
+    out: &Path,
+) -> Vec<String> {
+    let num = crate::section::plain_number;
+    let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
+        .map(String::from)
+        .to_vec();
+    // Only the network: a manifest can't point ffmpeg at files on this computer.
+    a.extend(["-protocol_whitelist".into(), "http,https,tcp,tls,crypto".into()]);
+    let block: String = headers
+        .iter()
+        .filter(|(k, v)| !k.is_empty() && !format!("{k}{v}").contains(['\r', '\n']))
+        .map(|(k, v)| format!("{k}: {v}\r\n"))
+        .collect();
+    if !block.is_empty() {
+        a.extend(["-headers".into(), block]);
+    }
+    a.extend(["-ss".into(), num(part.start), "-i".into(), url.into()]);
+    a.extend(["-t".into(), num(part.length()), "-c".into(), "copy".into()]);
+    a.extend(["-progress", "pipe:1", "-nostats"].map(String::from));
+    a.push(out.to_string_lossy().into_owned());
+    a
+}
+
 /// Run ffmpeg with `args`, reporting `-progress` updates, killing it on cancel.
 pub(crate) async fn run_ffmpeg(
     ffmpeg: &Path,
@@ -992,6 +1024,29 @@ pub(crate) async fn postprocess(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stream_part_is_fetched_with_the_page_headers_and_copied() {
+        let headers = vec![
+            (s("Referer"), s("https://site.com/")),
+            (s("Cookie"), s("a=1")),
+            (s("X-Evil"), s("x\r\nHost: other")),
+        ];
+        let part = crate::Section::new(600.0, 750.5);
+        let a = stream_cut_args("https://cdn/x.m3u8", &headers, part, Path::new("out.mp4"));
+        let at = |k: &str| a[a.iter().position(|x| x == k).unwrap() + 1].clone();
+        assert_eq!(at("-headers"), "Referer: https://site.com/\r\nCookie: a=1\r\n");
+        assert_eq!(at("-ss"), "600");
+        assert_eq!(at("-t"), "150.5");
+        assert_eq!(at("-i"), "https://cdn/x.m3u8");
+        assert_eq!(at("-c"), "copy");
+        assert_eq!(at("-protocol_whitelist"), "http,https,tcp,tls,crypto");
+        // Seeking before -i reads only the part; the output is last.
+        assert!(a.iter().position(|x| x == "-ss") < a.iter().position(|x| x == "-i"));
+        assert_eq!(a.last().unwrap(), "out.mp4");
+        let none = stream_cut_args("https://cdn/v.mp4", &[], part, Path::new("o.mp4"));
+        assert!(!none.contains(&s("-headers")));
+    }
 
     #[test]
     fn movie_timescale_is_dropped_for_an_older_ffmpeg() {

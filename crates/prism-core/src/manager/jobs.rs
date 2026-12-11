@@ -613,11 +613,23 @@ pub(crate) async fn probe(
 
 pub(crate) fn spawn(core: &Core, item: &DownloadItem) -> Result<Job> {
     match item.kind {
+        // Only a part of a video stream or file: ffmpeg fetches it, not the engine.
+        ItemKind::Http | ItemKind::Hls | ItemKind::Dash if stream_part(item).is_some() => {
+            Ok(VideoJob::spawn(core, item))
+        }
         ItemKind::Http | ItemKind::Ftp => spawn_engine(core, item, false),
         ItemKind::Hls | ItemKind::Dash => spawn_engine(core, item, true),
         ItemKind::Video => Ok(VideoJob::spawn(core, item)),
         ItemKind::Torrent => Ok(TorrentJob::spawn(core, item)),
     }
+}
+
+/// The part picked in the Download File dialog for a sniffed stream or direct video file.
+fn stream_part(item: &DownloadItem) -> Option<prism_video::Section> {
+    if !matches!(item.kind, ItemKind::Http | ItemKind::Hls | ItemKind::Dash) {
+        return None;
+    }
+    item.media.as_ref()?.section
 }
 
 fn limiters_for(core: &Core, item: &DownloadItem) -> Vec<Arc<prism_engine::RateLimiter>> {
@@ -947,6 +959,9 @@ impl VideoJob {
     }
 
     async fn run(&self, core: &Core, item: &DownloadItem) -> Result<(PathBuf, u64)> {
+        if let Some(part) = stream_part(item) {
+            return self.run_stream_part(core, item, part).await;
+        }
         let settings = core.settings();
         let spec = item.request.clone().unwrap_or_default();
         let page_url = spec
@@ -1199,6 +1214,59 @@ impl VideoJob {
             .await
             .map(|m| m.len())
             .unwrap_or(0);
+        Ok((out, size))
+    }
+
+    /// Only `part` of a sniffed stream (HLS/DASH) or direct video file: ffmpeg reads just that
+    /// part with the page's referer, cookies and user agent, and copies it into the file.
+    /// shortcut: the proxy setting isn't passed to ffmpeg; add `-http_proxy` if proxies matter here.
+    async fn run_stream_part(
+        &self,
+        core: &Core,
+        item: &DownloadItem,
+        part: prism_video::Section,
+    ) -> Result<(PathBuf, u64)> {
+        let req = build_request(item, &core.settings())?;
+        if !matches!(req.url.scheme(), "http" | "https") {
+            return Err(anyhow!("Only a part of an http(s) video can be cut"));
+        }
+        self.set(|s| s.detail = Some("Preparing ffmpeg".into()));
+        core.ensure_ffmpeg().await.context("installing ffmpeg")?;
+        let mut headers = req.headers.clone();
+        for (k, v) in [
+            ("Referer", req.referer),
+            ("Cookie", req.cookies),
+            ("User-Agent", req.user_agent),
+        ] {
+            if let Some(v) = v.filter(|v| !v.is_empty()) {
+                headers.push((k.into(), v));
+            }
+        }
+        std::fs::create_dir_all(&item.save_dir)
+            .with_context(|| format!("create {}", item.save_dir.display()))?;
+        let out = item.save_dir.join(&item.file_name);
+        self.set(|s| {
+            s.status = Status::Downloading;
+            s.detail = Some("Cutting the part with ffmpeg".into());
+        });
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<YtProgress>();
+        let video = core.0.video.clone();
+        let cancel = self.cancel.clone();
+        let (url, dest) = (req.url.to_string(), out.clone());
+        let run = tokio::spawn(async move {
+            video
+                .cut_stream(&url, &headers, part, &dest, Some(tx), cancel)
+                .await
+        });
+        while let Some(p) = rx.recv().await {
+            self.apply_yt_progress(&p);
+        }
+        if let Err(e) = run.await.map_err(|e| anyhow!("{e}"))? {
+            // A half-written part is no use: the next try cuts it again from the start.
+            let _ = tokio::fs::remove_file(&out).await;
+            return Err(anyhow!("{e}"));
+        }
+        let size = tokio::fs::metadata(&out).await.map(|m| m.len()).unwrap_or(0);
         Ok((out, size))
     }
 

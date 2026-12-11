@@ -34,6 +34,7 @@ use std::sync::{Arc, RwLock};
 pub use error::{Result, VideoError};
 pub use ffmpeg::{
     AudioConversion, Cut, FfmpegInputs, Metadata, PostInput, PostProcess, SponsorBlockRequest,
+    stream_cut_args,
 };
 pub use model::*;
 pub use plan::{AcceleratedPlan, Plan, StreamRole, StreamSpec, YtDlpJob};
@@ -657,6 +658,30 @@ impl VideoService {
         let flat = media::decode_tiles(&ffmpeg, info, cancel).await?;
         let info = flat.as_ref().map_or(info, |(i, _)| i);
         media::shrink::shrink(&ffmpeg, info, target, out, progress, cancel).await
+    }
+
+    /// Fetch only `part` of a stream (HLS/DASH manifest or direct video file) into `out` with
+    /// ffmpeg; see [`stream_cut_args`]. Progress is the share of the part written.
+    pub async fn cut_stream(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        part: Section,
+        out: &Path,
+        progress: Option<UnboundedSender<YtProgress>>,
+        cancel: CancellationToken,
+    ) -> Result<()> {
+        let ffmpeg = self.require(Tool::Ffmpeg)?;
+        let args = ffmpeg::stream_cut_args(url, headers, part, out);
+        ffmpeg::run_ffmpeg(
+            &ffmpeg,
+            &args,
+            Some(part.length()),
+            Stage::Downloading,
+            progress.as_ref(),
+            &cancel,
+        )
+        .await
     }
 
     /// ffmpeg mux / convert / embed for the accelerated path. Progress is optional.

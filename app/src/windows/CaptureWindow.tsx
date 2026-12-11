@@ -17,11 +17,15 @@ import { categoryIcon, displayName, statusView } from "../lib/present";
 import { useApp, useCategoriesShown } from "../lib/store";
 import type { CaptureInfo, StartMode } from "../lib/types";
 import { attempt } from "../lib/ui";
+import { MIN_PART, parseTime } from "../lib/videoPart";
 import { copyText, pickFolder, win } from "../lib/win";
 
 const ZIP_TYPES = new Set(["application/zip", "application/x-zip-compressed", "application/x-zip"]);
 
 /** A ZIP over HTTP(S): its list of files can be read before downloading it. */
+/** A video stream or file: ffmpeg can fetch only a part of it. */
+const isVideo = (c: CaptureInfo, category: string) => c.kind === "hls" || c.kind === "dash" || (c.kind === "http" && category === "video");
+
 const isZip = (c: CaptureInfo) => c.kind === "http" && (/\.zip$/i.test(c.fileName) || ZIP_TYPES.has((c.mime ?? "").split(";")[0].trim().toLowerCase()));
 
 export default function CaptureWindow({ id }: { id: string }) {
@@ -40,6 +44,10 @@ export default function CaptureWindow({ id }: { id: string }) {
   const [more, setMore] = useState(true);
   const [free, setFree] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  // "Only a part": typed times (`1:23`), checked by `parseTime`.
+  const [cut, setCut] = useState(false);
+  const [from, setFrom] = useState("0:00");
+  const [to, setTo] = useState("1:00");
   const touched = useRef({ name: false, dir: false, category: false });
   const categories = useApp((s) => s.categories);
   const showCats = useCategoriesShown();
@@ -75,8 +83,14 @@ export default function CaptureWindow({ id }: { id: string }) {
     void api.cancelCapture(id);
     close();
   };
+  const canCut = !!cap && isVideo(cap, category);
+  const start = parseTime(from);
+  const end = parseTime(to);
+  const badPart = canCut && cut && (start == null || end == null || end - start < MIN_PART);
+  const section = canCut && cut && !badPart ? { start: start!, end: end! } : undefined;
+
   const confirm = async (mode: StartMode) => {
-    if (!cap) return;
+    if (!cap || badPart) return;
     setBusy(true);
     const item = await attempt(
       api.confirmCapture({
@@ -90,6 +104,7 @@ export default function CaptureWindow({ id }: { id: string }) {
         password: pass || undefined,
         rememberDir: remember && !ownFolder,
         conflict: cap.exists ? conflict : undefined,
+        section,
       }),
       t("Could not add the download"),
     );
@@ -267,6 +282,26 @@ export default function CaptureWindow({ id }: { id: string }) {
           )}
         </div>
 
+        {canCut && (
+          <div className="field">
+            <Checkbox checked={cut} onChange={setCut}>
+              {t("Only a part")}
+            </Checkbox>
+            {cut && (
+              <div className="row-part">
+                <label className="field">
+                  <span className="field__label">{t("Start of the part")}</span>
+                  <TextField value={from} onChange={setFrom} label={t("Start of the part")} placeholder="0:00" icon="clock" mono invalid={start == null || badPart} />
+                </label>
+                <label className="field">
+                  <span className="field__label">{t("End of the part")}</span>
+                  <TextField value={to} onChange={setTo} label={t("End of the part")} placeholder="1:00" icon="clock" mono invalid={end == null || badPart} />
+                </label>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="checks">
           <span className="checks__group">
             {showCats && (
@@ -287,7 +322,7 @@ export default function CaptureWindow({ id }: { id: string }) {
 
       <footer className="dialog__footer">
         <div className="split">
-          <button type="button" className="btn" disabled={!cap || busy} onClick={() => confirm({ type: "later" })}>
+          <button type="button" className="btn" disabled={!cap || busy || badPart} onClick={() => confirm({ type: "later" })}>
             <Icon name="status-scheduled" size={15} /> {t("Download later")}
           </button>
           <button
@@ -309,7 +344,7 @@ export default function CaptureWindow({ id }: { id: string }) {
         <button type="button" className="btn btn--ghost" onClick={cancel}>
           {t("Cancel")}
         </button>
-        <button type="button" className="btn btn--primary" disabled={!cap || busy || lowSpace} onClick={() => confirm({ type: "now" })} data-tip={lowSpace ? t("Not enough free space") : undefined}>
+        <button type="button" className="btn btn--primary" disabled={!cap || busy || badPart || lowSpace} onClick={() => confirm({ type: "now" })} data-tip={lowSpace ? t("Not enough free space") : undefined}>
           <Icon name="download" size={15} /> {t("Start download")}
         </button>
       </footer>

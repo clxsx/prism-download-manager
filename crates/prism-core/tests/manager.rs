@@ -1889,3 +1889,34 @@ async fn agents_and_scripts_control_prism_once_allowed() {
         1
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn capture_dialog_keeps_only_a_part_of_a_video_link() {
+    let server = TestServer::start(ServerConfig::default()).await.unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    let mut rx = core.subscribe();
+    let info = core.capture(
+        NewItem {
+            url: server.url("/file/clip.mp4?size=1000&seed=1"),
+            ..Default::default()
+        },
+        CaptureSource::Browser,
+    );
+    wait_event(&mut rx, 20, |ev| match ev {
+        CoreEvent::CaptureUpdated(c) if c.id == info.id && !c.probing => Some(()),
+        _ => None,
+    })
+    .await;
+    let decision: CaptureDecision = serde_json::from_value(serde_json::json!({
+        "id": info.id,
+        "fileName": "clip.mp4",
+        "mode": {"type": "later"},
+        "section": {"start": "1:23", "end": "2:45"},
+    }))
+    .unwrap();
+    let item = core.confirm_capture(decision).unwrap();
+    assert_eq!(item.file_name, "clip (1m23s–2m45s).mp4");
+    let part = item.media.as_ref().and_then(|m| m.section).unwrap();
+    assert_eq!((part.start, part.end), (83.0, 165.0));
+}

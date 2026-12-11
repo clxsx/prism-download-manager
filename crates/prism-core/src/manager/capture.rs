@@ -86,6 +86,8 @@ pub struct CaptureDecision {
     pub remember_dir: bool,
     /// Resolution when the file already exists.
     pub conflict: Option<ConflictAction>,
+    /// "Only a part" of a video stream or file: ffmpeg fetches just this range.
+    pub section: Option<prism_video::Section>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -729,6 +731,11 @@ impl Core {
             }
         }
         n.file_name = Some(d.file_name.clone().unwrap_or(info.file_name.clone()));
+        if let Some(part) = d.section.and_then(|s| s.part_of(None)) {
+            // A plain video link clicked in the browser has no media info yet: the part lives there.
+            n.media.get_or_insert_with(Default::default);
+            only_part(&mut n, part);
+        }
         n.save_dir = Some(save_dir);
         n.category = Some(category);
         n.size = info.size;
