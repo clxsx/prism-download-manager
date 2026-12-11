@@ -1253,9 +1253,10 @@ impl VideoJob {
         let video = core.0.video.clone();
         let cancel = self.cancel.clone();
         let (url, dest) = (req.url.to_string(), out.clone());
+        let hls = item.kind == ItemKind::Hls || req.url.path().ends_with(".m3u8");
         let run = tokio::spawn(async move {
             video
-                .cut_stream(&url, &headers, part, &dest, Some(tx), cancel)
+                .cut_stream(&url, hls, &headers, part, &dest, Some(tx), cancel)
                 .await
         });
         while let Some(p) = rx.recv().await {

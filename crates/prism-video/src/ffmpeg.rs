@@ -632,8 +632,10 @@ fn with_suffix(output: &Path, suffix: &str) -> PathBuf {
 /// streams are copied (no re-encoding), so the cut starts at the keyframe at or before `start`.
 /// `headers` (Referer, Cookie, User-Agent, ...) come from the web page: a line break in one
 /// would add a header of its own, so such a header is dropped.
+/// `hls`: the input is an HLS playlist (only HLS knows its options; other inputs refuse them).
 pub fn stream_cut_args(
     url: &str,
+    hls: bool,
     headers: &[(String, String)],
     part: crate::Section,
     out: &Path,
@@ -654,6 +656,18 @@ pub fn stream_cut_args(
         .collect();
     if !block.is_empty() {
         a.extend(["-headers".into(), block]);
+    }
+    if hls {
+        // Sites disguise their pieces (`seg-v0.png`); ffmpeg 7+ refuses those by default.
+        a.extend(
+            [
+                "-allowed_segment_extensions",
+                "ALL",
+                "-extension_picky",
+                "0",
+            ]
+            .map(String::from),
+        );
     }
     a.extend(["-ss".into(), num(part.start), "-i".into(), url.into()]);
     a.extend(["-t".into(), num(part.length()), "-c".into(), "copy".into()]);
@@ -1036,7 +1050,13 @@ mod tests {
             (s("X-Evil"), s("x\r\nHost: other")),
         ];
         let part = crate::Section::new(600.0, 750.5);
-        let a = stream_cut_args("https://cdn/x.m3u8", &headers, part, Path::new("out.mp4"));
+        let a = stream_cut_args(
+            "https://cdn/x.m3u8",
+            true,
+            &headers,
+            part,
+            Path::new("out.mp4"),
+        );
         let at = |k: &str| a[a.iter().position(|x| x == k).unwrap() + 1].clone();
         assert_eq!(
             at("-headers"),
@@ -1047,11 +1067,15 @@ mod tests {
         assert_eq!(at("-i"), "https://cdn/x.m3u8");
         assert_eq!(at("-c"), "copy");
         assert_eq!(at("-protocol_whitelist"), "http,https,tcp,tls,crypto");
+        assert_eq!(at("-allowed_segment_extensions"), "ALL");
+        assert_eq!(at("-extension_picky"), "0");
         // Seeking before -i reads only the part; the output is last.
         assert!(a.iter().position(|x| x == "-ss") < a.iter().position(|x| x == "-i"));
         assert_eq!(a.last().unwrap(), "out.mp4");
-        let none = stream_cut_args("https://cdn/v.mp4", &[], part, Path::new("o.mp4"));
+        // A direct file: no headers given, and no HLS options (ffmpeg would refuse them).
+        let none = stream_cut_args("https://cdn/v.mp4", false, &[], part, Path::new("o.mp4"));
         assert!(!none.contains(&s("-headers")));
+        assert!(!none.contains(&s("-extension_picky")));
     }
 
     #[test]

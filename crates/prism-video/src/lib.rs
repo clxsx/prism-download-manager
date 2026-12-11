@@ -662,9 +662,11 @@ impl VideoService {
 
     /// Fetch only `part` of a stream (HLS/DASH manifest or direct video file) into `out` with
     /// ffmpeg; see [`stream_cut_args`]. Progress is the share of the part written.
+    #[allow(clippy::too_many_arguments)]
     pub async fn cut_stream(
         &self,
         url: &str,
+        hls: bool,
         headers: &[(String, String)],
         part: Section,
         out: &Path,
@@ -672,7 +674,7 @@ impl VideoService {
         cancel: CancellationToken,
     ) -> Result<()> {
         let ffmpeg = self.require(Tool::Ffmpeg)?;
-        let args = ffmpeg::stream_cut_args(url, headers, part, out);
+        let args = ffmpeg::stream_cut_args(url, hls, headers, part, out);
         ffmpeg::run_ffmpeg(
             &ffmpeg,
             &args,
