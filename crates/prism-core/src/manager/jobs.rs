@@ -1266,7 +1266,10 @@ impl VideoJob {
             let _ = tokio::fs::remove_file(&out).await;
             return Err(anyhow!("{e}"));
         }
-        let size = tokio::fs::metadata(&out).await.map(|m| m.len()).unwrap_or(0);
+        let size = tokio::fs::metadata(&out)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
         Ok((out, size))
     }
 

@@ -643,7 +643,10 @@ pub fn stream_cut_args(
         .map(String::from)
         .to_vec();
     // Only the network: a manifest can't point ffmpeg at files on this computer.
-    a.extend(["-protocol_whitelist".into(), "http,https,tcp,tls,crypto".into()]);
+    a.extend([
+        "-protocol_whitelist".into(),
+        "http,https,tcp,tls,crypto".into(),
+    ]);
     let block: String = headers
         .iter()
         .filter(|(k, v)| !k.is_empty() && !format!("{k}{v}").contains(['\r', '\n']))
@@ -1035,7 +1038,10 @@ mod tests {
         let part = crate::Section::new(600.0, 750.5);
         let a = stream_cut_args("https://cdn/x.m3u8", &headers, part, Path::new("out.mp4"));
         let at = |k: &str| a[a.iter().position(|x| x == k).unwrap() + 1].clone();
-        assert_eq!(at("-headers"), "Referer: https://site.com/\r\nCookie: a=1\r\n");
+        assert_eq!(
+            at("-headers"),
+            "Referer: https://site.com/\r\nCookie: a=1\r\n"
+        );
         assert_eq!(at("-ss"), "600");
         assert_eq!(at("-t"), "150.5");
         assert_eq!(at("-i"), "https://cdn/x.m3u8");
